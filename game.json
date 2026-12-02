@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Snakes and Ladders",
+  "description": "Roll the die and race to square 100 on an illustrated board: climb the ladders, dodge the snakes. Free family board game in your browser.",
+  "about": "Snakes and Ladders is the timeless race game, laid out on a colourful cardboard board with a hundred numbered squares, wooden ladders and long, scaly snakes. Tap the wooden die, watch your pawn hop square by square along the winding path, and hope for luck.\n\nLand at the foot of a ladder and you climb straight up to the square at the top. Land on a snake's head and you slide all the way down to its tail. Rolling a six gives you another turn, so a lucky streak can carry you a long way. The first pawn to reach square 100 wins the race.\n\nPlay against one, two or three computer players, each with their own coloured pawn. Choose whether any roll that reaches the end wins, or play the stricter rule where you need the exact number and bounce back if you roll too high. It is a perfect game for younger players and families.",
+  "howToPlay": "Tap the die to roll it, and your pawn moves forward that many squares. Ladders take you up, snakes bring you down, and a six gives you an extra roll. Be the first to reach square 100.",
+  "controls": [
+    {
+      "input": "Tap the die",
+      "action": "Roll"
+    },
+    {
+      "input": "Space / Enter",
+      "action": "Roll with the keyboard"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "It is all luck, so enjoy the ride!",
+    "With the exact-roll rule, the last few squares can be the hardest.",
+    "Three sixes in a row end your bonus turns.",
+    "Watch the snake on 97: it is the most dangerous on the board."
+  ],
+  "faq": [
+    {
+      "question": "Is Snakes and Ladders free to play?",
+      "answer": "Yes. Snakes and Ladders is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "How many players can play?",
+      "answer": "You can race against one, two or three computer players, for up to four pawns on the board."
+    },
+    {
+      "question": "Do I need an exact roll to finish?",
+      "answer": "You choose. By default any roll that reaches 100 wins; with the exact-roll rule you bounce back if you roll too high."
+    }
+  ],
+  "category": "Board",
+  "tags": [
+    "snakes and ladders",
+    "dice",
+    "family",
+    "board game",
+    "kids"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

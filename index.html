@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Snakes and Ladders</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #2a3a1a; --accent: #f2b632; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Snakes and Ladders game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Tap the die to roll it, and your pawn moves forward that many squares. Ladders take you up, snakes bring you down, and a six gives you an extra roll. Be the first to reach square 100.", "controls": [{"input": "Tap the die", "action": "Roll"}, {"input": "Space / Enter", "action": "Roll with the keyboard"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["It is all luck, so enjoy the ride!", "With the exact-roll rule, the last few squares can be the hardest.", "Three sixes in a row end your bonus turns.", "Watch the snake on 97: it is the most dangerous on the board."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
