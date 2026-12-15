@@ -1,268 +1,898 @@
 // ================================================================
 //  SNAKES AND LADDERS — PewPlay
-//  @bg #2a3a1a
-//  @accent #f2b632
-//  @files art.js
-//  Il gioco dell'oca con scale e serpenti su un tabellone di cartone
-//  illustrato: dado in legno, pedine tornite, scale che fanno salire
-//  e serpenti a scaglie che fanno scendere. Da 2 a 4 giocatori.
+//  Original PewPlay game, revised: 100-square board, the original
+//  nine ladders and nine snakes, a six rolls again (three sixes
+//  end the bonus), any-roll or exact-roll finish with bounce-back,
+//  2-4 pawns vs the computer. Added: 2 players on one device
+//  (Red vs Blue) and Online with the common lobby. Pure luck, so
+//  no computer levels. Turn-based with no move clock, so no
+//  pewplay-net.js, no latency rule 4a and no lag-test: the host
+//  arbitrates the die and every move and broadcasts the board.
+//  Old save keys kept: snakes-and-ladders:players (0-2 rivals),
+//  exact, played, wins, muted (JSON).
 // ================================================================
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, rand } = PP;
-  const A = PP.art;
-  const GAME_ID = 'snakes-and-ladders';
-  const LADDERS = { 3: 22, 8: 30, 20: 41, 28: 55, 36: 57, 50: 69, 63: 81, 71: 92, 80: 99 };
-  const SNAKES = { 17: 4, 32: 10, 48: 26, 62: 18, 66: 45, 76: 58, 88: 67, 95: 73, 97: 78 };
-  const PCOL = ['#e84a3a', '#2f7de1', '#f2b632', '#3aa860'];
-  const PNAME = ['You', 'Ruby', 'Sky', 'Leaf'];
-  const SNAKE_COL = [['#4a9a3a', '#f2d24a'], ['#c84a2a', '#3a2a1a'], ['#3a6ac8', '#f2f2e8'], ['#8a4ac8', '#f2b632'], ['#2a8a7a', '#e8e0c0']];
-
-  let players = 1, exact = 0, frozen = false;
-  let G = null, geo = {};
-
-  function newGame() {
-    const n = players + 2;
-    G = { n, pos: new Array(n).fill(0), anim: new Array(n).fill(0).map(() => ({ x: 0, y: 0, hop: 0 })), turn: 0, phase: 'roll', die: 6, rollT: 0, path: [], stepT: 0, msg: '', msgT: 0, rolls: 0, ladders: 0, snakes: 0, over: false, cpuT: 0.9, sixes: 0 };
-    for (let i = 0; i < n; i++) { const p = cellXY(0, i); G.anim[i].x = p.x; G.anim[i].y = p.y; }
+  var GAME_ID = 'snakes-and-ladders';
+  var LADDERS = { 3: 22, 8: 30, 20: 41, 28: 55, 36: 57, 50: 69, 63: 81, 71: 92, 80: 99 };
+  var SNAKES = { 17: 4, 32: 10, 48: 26, 62: 18, 66: 45, 76: 58, 88: 67, 95: 73, 97: 78 };
+  var PCOL = ['#e84a3a', '#2f7de1', '#e8a812', '#3aa860'];
+  var PMARK = ['●', '■', '▲', '◆'];
+  var CPU_NAMES = ['You', 'Ruby', 'Sky', 'Leaf'];
+  var SNAKE_COL = [['#4a9a3a', '#f2d24a'], ['#c84a2a', '#3a2a1a'], ['#3a6ac8', '#f2f2e8'], ['#8a4ac8', '#f2b632'], ['#2a8a7a', '#e8e0c0']];
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function store(k, v) {
+    try {
+      if (v === undefined) {
+        var raw = localStorage.getItem(GAME_ID + ':' + k);
+        return raw === null ? null : JSON.parse(raw);
+      }
+      if (v === null) localStorage.removeItem(GAME_ID + ':' + k);
+      else localStorage.setItem(GAME_ID + ':' + k, JSON.stringify(v));
+    } catch (e) { return null; }
   }
-  function prep() { layout(); newGame(); }
-  function start() { prep(); store.set('played', store.get('played', 0) + 1); }
-  function say(t, c = '#fff', d = 1.3) { G.msg = t; G.msgT = d; G.msgCol = c; }
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  function roll() {
-    if (G.phase !== 'roll' || G.over) return;
-    G.phase = 'rolling'; G.rollT = 0.7; sfx.noise(0.5, 0.06, 900);
-    if (G.turn === 0) G.rolls++;
+  /* ---------- sound (WebAudio, from code) ---------- */
+  var muted = store('muted') === true;
+  var AC = null;
+  function audio() {
+    if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+    if (AC && AC.state === 'suspended') AC.resume();
+    return AC;
   }
-  function afterRoll() {
-    const v = G.die, p = G.pos[G.turn];
-    let target = p + v;
-    G.path = [];
+  function tone(freq, dur, type, vol, delay, slideTo) {
+    if (muted) return;
+    var ac = audio(); if (!ac) return;
+    var o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + (delay || 0);
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(vol || 0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function noise(dur, vol) {
+    if (muted) return;
+    var ac = audio(); if (!ac) return;
+    var n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = ac.createBufferSource(), g = ac.createGain(), f = ac.createBiquadFilter();
+    src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 1400;
+    g.gain.value = vol || 0.08;
+    src.connect(f); f.connect(g); g.connect(ac.destination); src.start();
+  }
+  function sClick() { tone(660, 0.07, 'triangle', 0.04); }
+  function sBad() { tone(170, 0.08, 'square', 0.05); }
+  function sDie() { noise(0.35, 0.1); }
+  function sStep(sq) { tone(520 + sq * 3, 0.05, 'triangle', 0.05); }
+  function sLadder() { [523, 659, 784].forEach(function (f, i) { tone(f, 0.12, 'triangle', 0.07, i * 0.09); }); }
+  function sSnake() { tone(420, 0.55, 'sawtooth', 0.045, 0, 160); }
+  function sWin() { [392, 523, 659, 784].forEach(function (f, i) { tone(f, 0.2, 'triangle', 0.07, i * 0.11); }); }
+  function sLose() { tone(330, 0.28, 'triangle', 0.06); }
+
+  /* ENGINE START — pure rules, no DOM (also used by tests).
+     State: n pawns, pos 0 (start) to 100, turn, sixes in a row. */
+  function newState(n, exact) {
+    return {
+      n: n, pos: new Array(n).fill(0), turn: 0, die: 6, sixes: 0,
+      exact: exact ? 1 : 0, over: false, winner: -1,
+      rolls: new Array(n).fill(0), ladders: new Array(n).fill(0),
+      snakes: new Array(n).fill(0), eventId: 0, lastEvent: null
+    };
+  }
+  function applyRoll(S, die) {
+    if (S.over) return null;
+    var p = S.turn, from = S.pos[p], target = from + die, path = [], k;
     if (target > 100) {
-      if (exact) { const back = target - 100; for (let k = p + 1; k <= 100; k++) G.path.push(k); for (let k = 99; k >= 100 - back; k--) G.path.push(k); target = 100 - back; }
-      else { target = 100; for (let k = p + 1; k <= 100; k++) G.path.push(k); }
-    } else for (let k = p + 1; k <= target; k++) G.path.push(k);
-    G.phase = 'move'; G.stepT = 0.15;
+      if (S.exact) {
+        for (k = from + 1; k <= 100; k++) path.push(k);
+        for (k = 99; k >= 200 - target; k--) path.push(k);
+        target = 200 - target;
+      } else {
+        for (k = from + 1; k <= 100; k++) path.push(k);
+        target = 100;
+      }
+    } else {
+      for (k = from + 1; k <= target; k++) path.push(k);
+    }
+    var landing = target, slide = null, kind = 'plain';
+    if (LADDERS[landing]) { slide = { from: landing, to: LADDERS[landing], kind: 'ladder' }; kind = 'ladder'; S.ladders[p]++; }
+    else if (SNAKES[landing]) { slide = { from: landing, to: SNAKES[landing], kind: 'snake' }; kind = 'snake'; S.snakes[p]++; }
+    var final = slide ? slide.to : landing;
+    S.pos[p] = final; S.die = die; S.rolls[p]++;
+    var extra = false;
+    if (final === 100) { S.over = true; S.winner = p; kind = 'win'; }
+    else if (die === 6 && S.sixes < 2) { S.sixes++; extra = true; if (kind === 'plain') kind = 'extra'; }
+    else { S.sixes = 0; S.turn = (p + 1) % S.n; }
+    var ev = {
+      id: ++S.eventId, player: p, die: die, from: from, path: path,
+      landing: landing, slide: slide, final: final, kind: kind, extra: extra
+    };
+    S.lastEvent = ev;
+    return ev;
   }
-  function land() {
-    const i = G.turn, c = G.pos[i];
-    if (LADDERS[c]) { G.slide = { from: c, to: LADDERS[c], t: 0, kind: 'ladder' }; G.phase = 'slide'; say(i === 0 ? 'Up the ladder!' : `${PNAME[i]} climbs a ladder`, '#c8f0a0'); sfx.tone(520, 0.08, 'triangle', 0.1); sfx.tone(780, 0.12, 'triangle', 0.1); if (i === 0) G.ladders++; return; }
-    if (SNAKES[c]) { G.slide = { from: c, to: SNAKES[c], t: 0, kind: 'snake' }; G.phase = 'slide'; say(i === 0 ? 'Sssnake! Down you go' : `${PNAME[i]} meets a snake`, '#ffb0a0'); sfx.tone(300, 0.4, 'sawtooth', 0.06); if (i === 0) G.snakes++; return; }
-    if (c === 100) return win(i);
-    nextTurn();
-  }
-  function nextTurn() {
-    // un sei fa tirare di nuovo
-    if (G.die === 6 && G.sixes < 2) { G.sixes++; say(G.turn === 0 ? 'Six! Roll again' : `${PNAME[G.turn]} rolled a six`, '#ffe08a', 1); }
-    else { G.sixes = 0; G.turn = (G.turn + 1) % G.n; }
-    G.phase = 'roll'; G.cpuT = 0.8;
-  }
-  function win(i) {
-    G.over = true; G.winner = i; G.phase = 'done';
-    if (i === 0) { store.set('wins', store.get('wins', 0) + 1); sfx.win(); } else sfx.lose();
-    PP.burst(geo.W / 2, geo.H / 2, PCOL, 50, 320, 4, 1.2, 300);
-    PP.game.overDelay = 1400;
-    PP.result({ title: i === 0 ? 'You reached 100!' : `${PNAME[i]} wins the race`, score: G.rolls, label: 'rolls', record: false, stats: [{ label: 'Ladders climbed', value: G.ladders }, { label: 'Snakes met', value: G.snakes }] });
-  }
+  /* ENGINE END */
 
-  function update(dt) {
-    if (!G) return;
-    G.msgT -= dt;
-    for (let i = 0; i < G.n; i++) { const a = G.anim[i]; a.hop = Math.max(0, a.hop - dt * 5); }
-    if (frozen || G.over) return;
-    if (G.phase === 'roll' && G.turn !== 0) { G.cpuT -= dt; if (G.cpuT <= 0) roll(); }
-    if (G.phase === 'rolling') { G.rollT -= dt; G.die = 1 + Math.floor(Math.random() * 6); if (Math.random() < 0.3) sfx.noise(0.03, 0.04, 1500); if (G.rollT <= 0) { G.die = 1 + Math.floor(Math.random() * 6); sfx.tone(200, 0.06, 'square', 0.06); G.pause = 0.35; G.phase = 'shown'; } }
-    if (G.phase === 'shown') { G.pause -= dt; if (G.pause <= 0) afterRoll(); }
-    if (G.phase === 'move') {
-      G.stepT -= dt;
-      if (G.stepT <= 0) {
-        if (!G.path.length) return land();
-        G.pos[G.turn] = G.path.shift(); G.anim[G.turn].hop = 1; G.stepT = 0.2; sfx.tone(600 + G.pos[G.turn] * 3, 0.03, 'triangle', 0.05);
+  function $(id) { return document.getElementById(id); }
+  var startEl = $('start'), stageEl = $('stage'), hudEl = $('hud');
+  var resultEl = $('result'), recordEl = $('record'), overlayEl = $('overlay');
+  var hudTurn = $('hud-turn'), hudMode = $('hud-mode');
+  var playersEl = $('players'), dieEl = $('die'), rollBtn = $('btn-roll');
+  var continueBtn = $('btn-continue');
+  var canvas = $('board'), ctx = canvas.getContext('2d');
+
+  var rivals = clamp(store('players') === null ? 1 : store('players'), 0, 2);
+  var exactChoice = store('exact') === 1 ? 1 : 0;
+
+  var mode = 'cpu';           // cpu | duo | online
+  var playing = false, paused = false, panelOpen = false;
+  var S = null;               // authoritative state (local modes + online host)
+  var G = null;               // guest snapshot view
+  var busy = false, anim = null, visual = [], dieFace = 6;
+  var mySlot = 0, redSlot = 0; // online: slot 0 host, 1 guest; redSlot plays Red
+  var room = null, stateSeq = 0, appliedSeq = 0, localLock = false, lastAnimated = 0;
+  var againMe = false, againPeer = false;
+  var timers = [], counted = false;
+  var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+  var primaryFn = null, secondaryFn = null;
+
+  function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
+  function view() { return mode === 'online' && room && !room.isHost ? G : S; }
+  function myPawn() { return mode === 'online' ? (mySlot === redSlot ? 0 : 1) : 0; }
+  function nameFor(i) {
+    if (mode === 'cpu') return CPU_NAMES[i];
+    if (mode === 'duo') return i === 0 ? 'Player 1' : 'Player 2';
+    return i === myPawn() ? 'You' : 'Rival';
+  }
+  function colorName(i) { return ['Red', 'Blue', 'Yellow', 'Green'][i]; }
+  function isHumanTurn() {
+    var v = view();
+    if (!v || v.over || !playing) return false;
+    if (mode === 'duo') return true;
+    return v.turn === myPawn();
+  }
+  function isCpuTurn() { return mode === 'cpu' && S && !S.over && S.turn !== 0; }
+
+  /* ---------- geometry (board units 0..10, plus start row) ---------- */
+  function cellXY(n, i, allPos) {
+    if (n === 0) return { x: 0.45 + i * 0.62, y: 10.42 };
+    var k = n - 1, row = Math.floor(k / 10), col = row % 2 ? 9 - (k % 10) : k % 10;
+    var cx = col + 0.5, cy = 9 - row + 0.5;
+    if (allPos) {
+      var same = [];
+      for (var j = 0; j < allPos.length; j++) if (allPos[j] === n) same.push(j);
+      var idx = same.indexOf(i);
+      if (same.length > 1 && idx >= 0) {
+        var a = (idx / same.length) * Math.PI * 2 - Math.PI / 2;
+        cx += Math.cos(a) * 0.21; cy += Math.sin(a) * 0.21;
       }
     }
-    if (G.phase === 'slide') { G.slide.t += dt / (G.slide.kind === 'snake' ? 1.1 : 0.8); if (G.slide.t >= 1) { G.pos[G.turn] = G.slide.to; G.slide = null; if (G.pos[G.turn] === 100) return win(G.turn); nextTurn(); } }
-    // posizione animata delle pedine
-    for (let i = 0; i < G.n; i++) {
-      const a = G.anim[i]; let p;
-      if (G.slide && i === G.turn) p = slidePos(G.slide); else p = cellXY(G.pos[i], i);
-      a.x = lerp(a.x, p.x, G.slide && i === G.turn ? 1 : Math.min(1, dt * 14)); a.y = lerp(a.y, p.y, G.slide && i === G.turn ? 1 : Math.min(1, dt * 14));
-    }
+    return { x: cx, y: cy };
   }
-
-  // ── GEOMETRIA ───────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H, land = W > H * 1.1;
-    const S = Math.min(land ? H - 30 : W - 20, land ? W - 260 : H - 200);
-    const bx = land ? 20 + (W - 240 - S) / 2 : (W - S) / 2, by = land ? (H - S) / 2 : 70;
-    geo = { W, H, land, S, bx, by, c: S / 10, panel: land ? { x: bx + S + 20, y: Math.max(by, 58), w: W - (bx + S + 20) - 14 } : { x: 14, y: by + S + 14, w: W - 28 } };
-  }
-  function cellCenter(n) {
-    // n 1..100, serpentina dal basso a sinistra
-    const k = n - 1, row = Math.floor(k / 10), col = row % 2 ? 9 - (k % 10) : k % 10;
-    return { x: geo.bx + (col + 0.5) * geo.c, y: geo.by + geo.S - (row + 0.5) * geo.c };
-  }
-  function cellXY(n, i) {
-    if (n === 0) return geo.bx > geo.c * 1.1 ? { x: geo.bx - geo.c * 0.6, y: geo.by + geo.S - geo.c * (0.3 + i * 0.45) } : { x: geo.bx + geo.c * (0.3 + i * 0.45), y: geo.by + geo.S + geo.c * 0.55 };
-    const c = cellCenter(n), same = G.pos.map((p, j) => (p === n ? j : -1)).filter(j => j >= 0), k = same.indexOf(i), m = same.length;
-    const off = m > 1 ? geo.c * 0.2 : 0, a = (k / m) * Math.PI * 2;
-    return { x: c.x + Math.cos(a) * off, y: c.y + Math.sin(a) * off };
-  }
-  function ladderEnds(a, b) { const p = cellCenter(a), q = cellCenter(b); return { p, q }; }
   function snakeCurve(a, b, k) {
-    const p = cellCenter(a), q = cellCenter(b), dx = q.x - p.x, dy = q.y - p.y, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L, w = geo.c * (0.9 + (k % 3) * 0.3) * (k % 2 ? 1 : -1);
-    return { p, q, c1: { x: p.x + dx * 0.3 + nx * w, y: p.y + dy * 0.3 + ny * w }, c2: { x: p.x + dx * 0.7 - nx * w, y: p.y + dy * 0.7 - ny * w } };
+    var p = cellXY(a), q = cellXY(b);
+    var dx = q.x - p.x, dy = q.y - p.y, L = Math.hypot(dx, dy) || 1;
+    var nx = -dy / L, ny = dx / L, w = (0.9 + (k % 3) * 0.3) * (k % 2 ? 1 : -1);
+    return {
+      p: p, q: q,
+      c1: { x: p.x + dx * 0.3 + nx * w, y: p.y + dy * 0.3 + ny * w },
+      c2: { x: p.x + dx * 0.7 - nx * w, y: p.y + dy * 0.7 - ny * w }
+    };
   }
-  const bez = (s, t) => { const u = 1 - t; return { x: u * u * u * s.p.x + 3 * u * u * t * s.c1.x + 3 * u * t * t * s.c2.x + t * t * t * s.q.x, y: u * u * u * s.p.y + 3 * u * u * t * s.c1.y + 3 * u * t * t * s.c2.y + t * t * t * s.q.y }; };
-  function slidePos(s) {
-    const e = s.kind === 'ladder' ? PP.easeInOut ? PP.easeInOut(s.t) : s.t : s.t;
-    if (s.kind === 'ladder') { const { p, q } = ladderEnds(s.from, s.to); return { x: lerp(p.x, q.x, e), y: lerp(p.y, q.y, e) }; }
-    const k = Object.keys(SNAKES).indexOf(String(s.from)); return bez(snakeCurve(s.from, s.to, k), e);
+  function bez(s, t) {
+    var u = 1 - t;
+    return {
+      x: u * u * u * s.p.x + 3 * u * u * t * s.c1.x + 3 * u * t * t * s.c2.x + t * t * t * s.q.x,
+      y: u * u * u * s.p.y + 3 * u * u * t * s.c1.y + 3 * u * t * t * s.c2.y + t * t * t * s.q.y
+    };
   }
-
-  // ── DISEGNO ─────────────────────────────────────
-  function boardSprite(c, S) {
-    const cs = S / 10, cols = ['#f7e7c0', '#f2c98a', '#f7e7c0', '#a8d8a0', '#f7e7c0', '#9cc8ec', '#f7e7c0', '#f2a8a0'];
-    for (let n = 1; n <= 100; n++) {
-      const k = n - 1, row = Math.floor(k / 10), col = row % 2 ? 9 - (k % 10) : k % 10, x = col * cs, y = S - (row + 1) * cs;
-      c.fillStyle = (row + col) % 2 ? cols[(row * 3 + col) % 8 | 1] : '#f8ecd0'; c.fillRect(x, y, cs, cs);
-      c.fillStyle = 'rgba(90,60,30,.55)'; c.font = `800 ${cs * 0.24}px Georgia, serif`; c.textAlign = 'left'; c.textBaseline = 'top'; c.fillText(n, x + cs * 0.08, y + cs * 0.06);
+  function resetVisual(v) {
+    visual = [];
+    for (var i = 0; i < v.n; i++) {
+      var p = cellXY(v.pos[i], i, v.pos);
+      visual.push({ x: p.x, y: p.y, hop: 0 });
     }
-    c.fillStyle = A.pat(c, 'paper', { color: '#f0e0c0', scale: 0.9 }); c.globalAlpha = 0.45; c.fillRect(0, 0, S, S); c.globalAlpha = 1;
-    c.strokeStyle = 'rgba(90,60,30,.25)'; c.lineWidth = 1; for (let i = 1; i < 10; i++) { c.beginPath(); c.moveTo(i * cs, 0); c.lineTo(i * cs, S); c.moveTo(0, i * cs); c.lineTo(S, i * cs); c.stroke(); }
-    // stella sul 100
-    const st = { x: cs * 0.5, y: cs * 0.55 }; c.fillStyle = '#f2b632'; c.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, r = k % 2 ? cs * 0.14 : cs * 0.32; c.lineTo(st.x + Math.cos(a) * r, st.y + Math.sin(a) * r); } c.fill();
-    // bordo usurato
-    const v = c.createRadialGradient(S / 2, S / 2, S * 0.4, S / 2, S / 2, S * 0.75); v.addColorStop(0, 'rgba(120,80,30,0)'); v.addColorStop(1, 'rgba(120,80,30,.3)'); c.fillStyle = v; c.fillRect(0, 0, S, S);
   }
-  function ladder(ctx, a, b) {
-    const { p, q } = ladderEnds(a, b), dx = q.x - p.x, dy = q.y - p.y, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L, w = geo.c * 0.2;
-    ctx.save(); ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = geo.c * 0.1; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(p.x + nx * w * s + 3, p.y + ny * w * s + 4); ctx.lineTo(q.x + nx * w * s + 3, q.y + ny * w * s + 4); ctx.stroke(); }
-    const steps = Math.floor(L / (geo.c * 0.32));
-    ctx.strokeStyle = '#9a6a34'; ctx.lineWidth = geo.c * 0.06;
-    for (let k = 1; k < steps; k++) { const t = k / steps, x = p.x + dx * t, y = p.y + dy * t; ctx.beginPath(); ctx.moveTo(x - nx * w, y - ny * w); ctx.lineTo(x + nx * w, y + ny * w); ctx.stroke(); }
-    for (const s of [-1, 1]) { const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y); g.addColorStop(0, '#b8844a'); g.addColorStop(1, '#8a5a2a'); ctx.strokeStyle = g; ctx.lineWidth = geo.c * 0.085; ctx.beginPath(); ctx.moveTo(p.x + nx * w * s, p.y + ny * w * s); ctx.lineTo(q.x + nx * w * s, q.y + ny * w * s); ctx.stroke(); ctx.strokeStyle = 'rgba(255,230,180,.45)'; ctx.lineWidth = geo.c * 0.02; ctx.beginPath(); ctx.moveTo(p.x + nx * w * s - nx * 1.5, p.y + ny * w * s - ny * 1.5); ctx.lineTo(q.x + nx * w * s - nx * 1.5, q.y + ny * w * s - ny * 1.5); ctx.stroke(); }
-    ctx.restore();
+
+  /* ---------- board drawing ---------- */
+  function shade(hex, f) {
+    var n = parseInt(hex.slice(1), 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    if (f >= 0) { r += (255 - r) * f; g += (255 - g) * f; b += (255 - b) * f; }
+    else { r *= 1 + f; g *= 1 + f; b *= 1 + f; }
+    return 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
   }
-  function snake(ctx, a, b, k) {
-    const s = snakeCurve(a, b, k), [c1, c2] = SNAKE_COL[k % SNAKE_COL.length], N = 60, w0 = geo.c * 0.2;
-    const pts = []; for (let i = 0; i <= N; i++) pts.push(bez(s, i / N));
-    // corpo: contorno unico che si assottiglia verso la coda, con ombra, luce e macchie
-    const rad = t => w0 * (0.3 + 0.7 * Math.sin(Math.min(1, (1 - t) * 1.15 + 0.12) * Math.PI / 2));
-    const edge = (side, dx, dy) => pts.map((p, i) => { const q = pts[Math.min(N, i + 1)], o = pts[Math.max(0, i - 1)], tx = q.x - o.x, ty = q.y - o.y, l = Math.hypot(tx, ty) || 1, r = rad(i / N) * side; return { x: p.x - ty / l * r + dx, y: p.y + tx / l * r + dy }; });
-    const body = (dx, dy) => { const L = edge(1, dx, dy), R = edge(-1, dx, dy).reverse(); ctx.beginPath(); L.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); const tail = pts[N]; ctx.lineTo(tail.x + dx, tail.y + dy); R.forEach(p => ctx.lineTo(p.x, p.y)); ctx.closePath(); };
-    ctx.fillStyle = 'rgba(0,0,0,.2)'; body(3, 4); ctx.fill();
-    ctx.fillStyle = A.shade(c1, -0.22); body(0, 0); ctx.fill();
-    ctx.save(); body(0, 0); ctx.clip();
-    ctx.strokeStyle = c1; ctx.lineCap = 'round';
-    for (let i = 0; i < N; i++) { ctx.lineWidth = rad(i / N) * 1.3; ctx.beginPath(); ctx.moveTo(pts[i].x - 1, pts[i].y - 1); ctx.lineTo(pts[i + 1].x - 1, pts[i + 1].y - 1); ctx.stroke(); }
-    ctx.strokeStyle = A.alpha(A.shade(c1, 0.45), 0.7);
-    for (let i = 0; i < N; i++) { ctx.lineWidth = rad(i / N) * 0.35; ctx.beginPath(); ctx.moveTo(pts[i].x - rad(i / N) * 0.35, pts[i].y - rad(i / N) * 0.4); ctx.lineTo(pts[i + 1].x - rad(i / N) * 0.35, pts[i + 1].y - rad(i / N) * 0.4); ctx.stroke(); }
-    for (let i = 4; i < N - 2; i += 5) { const p = pts[i], r = rad(i / N), ang = Math.atan2(pts[i + 1].y - p.y, pts[i + 1].x - p.x); ctx.fillStyle = A.alpha(c2, 0.85); ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 0.55, r * 0.38, ang, 0, 7); ctx.fill(); }
-    ctx.restore();
-    // testa
-    const h = pts[0], h2 = pts[3], ang = Math.atan2(h.y - h2.y, h.x - h2.x), r = w0 * 1.25;
-    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(ang);
-    ctx.fillStyle = A.shade(c1, -0.05); ctx.beginPath(); ctx.ellipse(r * 0.2, 0, r * 1.1, r * 0.85, 0, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#d83030'; ctx.lineWidth = Math.max(1.2, r * 0.1); ctx.beginPath(); ctx.moveTo(r * 1.2, 0); ctx.lineTo(r * 1.7, 0); ctx.lineTo(r * 1.95, -r * 0.2); ctx.moveTo(r * 1.7, 0); ctx.lineTo(r * 1.95, r * 0.2); ctx.stroke();
-    for (const sy of [-1, 1]) { ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(r * 0.45, sy * r * 0.42, r * 0.26, 0, 7); ctx.fill(); ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(r * 0.52, sy * r * 0.42, r * 0.13, 0, 7); ctx.fill(); }
-    ctx.restore();
+  function resizeCanvas() {
+    var r = canvas.getBoundingClientRect();
+    if (!r.width) return;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var px = Math.round(r.width * dpr);
+    if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
   }
-  function pawn(ctx, x, y, col, s, hop) {
-    y -= Math.sin(hop * Math.PI) * s * 0.8;
-    A.shadow(ctx, x, y + s * 0.5 + Math.sin(hop * Math.PI) * s * 0.8, s * 0.45, s * 0.16, 0.4);
-    const g = ctx.createLinearGradient(x - s * 0.4, 0, x + s * 0.4, 0); g.addColorStop(0, A.shade(col, -0.3)); g.addColorStop(0.4, A.shade(col, 0.25)); g.addColorStop(1, A.shade(col, -0.4));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - s * 0.42, y + s * 0.5); ctx.quadraticCurveTo(x - s * 0.4, y + s * 0.2, x - s * 0.16, y + s * 0.05); ctx.lineTo(x - s * 0.12, y - s * 0.2); ctx.lineTo(x + s * 0.12, y - s * 0.2); ctx.lineTo(x + s * 0.16, y + s * 0.05); ctx.quadraticCurveTo(x + s * 0.4, y + s * 0.2, x + s * 0.42, y + s * 0.5); ctx.closePath(); ctx.fill();
-    A.ball(ctx, x, y - s * 0.38, s * 0.26, col, { light: 0.5 });
-  }
-  function die(ctx, x, y, s, v, spin) {
-    ctx.save(); ctx.translate(x, y); ctx.rotate(spin);
-    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.roundRect(-s / 2 + 3, -s / 2 + 5, s, s, s * 0.18); ctx.fill();
-    const g = ctx.createLinearGradient(-s / 2, -s / 2, s / 2, s / 2); g.addColorStop(0, '#f2dcae'); g.addColorStop(1, '#c89a5a');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(-s / 2, -s / 2, s, s, s * 0.18); ctx.fill();
-    ctx.fillStyle = A.pat(ctx, 'wood', { color: '#d8b07a', scale: 0.3 }); ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.roundRect(-s / 2, -s / 2, s, s, s * 0.18); ctx.fill(); ctx.globalAlpha = 1;
-    const P = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] }[v];
-    for (const [px, py] of P) { ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.arc(px * s * 0.26, py * s * 0.26, s * 0.085, 0, 7); ctx.fill(); }
-    ctx.restore();
-  }
-  function draw(ctx, W, H) {
-    if (!G) prep();
-    layout();
-    ctx.fillStyle = '#2a3a1a'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = A.pat(ctx, 'wood', { color: '#5a3a20', scale: 1.1, rings: 0.3 }); ctx.fillRect(0, 0, W, H);
-    A.vignette(ctx, W, H, 0.55);
-    const { bx, by, S } = geo;
-    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 22; ctx.shadowOffsetY = 10; ctx.fillStyle = '#7a1e1e'; ctx.fillRect(bx - 10, by - 10, S + 20, S + 20); ctx.restore();
-    ctx.fillStyle = A.pat(ctx, 'leather', { color: '#8a2a22', scale: 0.6 }); ctx.fillRect(bx - 10, by - 10, S + 20, S + 20);
-    A.drawSprite(ctx, 'slboard', bx, by, S, S, boardSprite);
-    for (const [a, b] of Object.entries(LADDERS)) ladder(ctx, +a, b);
-    Object.entries(SNAKES).forEach(([a, b], k) => snake(ctx, +a, b, k));
-    // pedine: prima quelle più in alto
-    const order = [...Array(G.n).keys()].sort((a, b) => G.anim[a].y - G.anim[b].y);
-    for (const i of order) pawn(ctx, G.anim[i].x, G.anim[i].y, PCOL[i], geo.c * 0.55, G.anim[i].hop);
-    // pannello giocatori e dado
-    const P = geo.panel, land = geo.land;
-    for (let i = 0; i < G.n; i++) {
-      const x = land ? P.x : P.x + (i % 2) * (P.w / 2), y = land ? P.y + i * 46 : P.y + Math.floor(i / 2) * 36, w = land ? P.w : P.w / 2 - 6;
-      A.panel(ctx, x, y, w, land ? 38 : 30, 10, i === G.turn && !G.over ? '#3a2a1a' : '#241a10', { depth: 2 });
-      if (i === G.turn && !G.over) { ctx.strokeStyle = PCOL[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x + 1, y + 1, w - 2, (land ? 38 : 30) - 2, 9); ctx.stroke(); }
-      ctx.fillStyle = PCOL[i]; ctx.beginPath(); ctx.arc(x + 16, y + (land ? 19 : 15), 7, 0, 7); ctx.fill();
-      PP.text(PNAME[i], x + 30, y + (land ? 19 : 15), 13, '#fff', 'left', 800);
-      PP.text(G.pos[i] ? `${G.pos[i]}` : 'start', x + w - 12, y + (land ? 19 : 15), 13, '#ffe8b0', 'right', 900);
+  function drawBoard() {
+    var v = view();
+    resizeCanvas();
+    var W = canvas.width;
+    if (!W) return;
+    var u = W / 10.85, ox = u * 0.42, oy = u * 0.42;
+    function X(x) { return ox + x * u; }
+    function Y(y) { return oy + y * u; }
+    ctx.clearRect(0, 0, W, W);
+    ctx.fillStyle = '#f7e7c0';
+    ctx.fillRect(0, 0, W, W);
+    var cols = ['#f2c98a', '#a8d8a0', '#9cc8ec', '#f2a8a0'];
+    var n, k, row, col;
+    for (n = 1; n <= 100; n++) {
+      k = n - 1; row = Math.floor(k / 10); col = row % 2 ? 9 - (k % 10) : k % 10;
+      if ((row + col) % 2) {
+        ctx.fillStyle = cols[(row * 3 + col) % 4];
+        ctx.fillRect(X(col), Y(9 - row), u, u);
+      }
+      ctx.fillStyle = 'rgba(90,60,30,.6)';
+      ctx.font = '800 ' + Math.round(u * 0.23) + 'px Georgia, serif';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText(String(n), X(col) + u * 0.07, Y(9 - row) + u * 0.05);
     }
-    const dx = land ? P.x + P.w / 2 : W / 2, dy = land ? P.y + G.n * 46 + 60 : P.y + Math.ceil(G.n / 2) * 36 + 46, ds = Math.min(70, geo.c * 1.1);
-    const spin = G.phase === 'rolling' ? Math.sin(PP.time * 30) * 0.5 : 0;
-    die(ctx, dx, dy, ds, G.die, spin);
-    G.dieRect = { x: dx - ds, y: dy - ds, w: ds * 2, h: ds * 2 };
-    const myRoll = G.phase === 'roll' && G.turn === 0 && !G.over;
-    if (myRoll) { ctx.strokeStyle = 'rgba(242,182,50,.9)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(dx - ds / 2 - 8, dy - ds / 2 - 8, ds + 16, ds + 16, 14); ctx.stroke(); PP.text('Tap to roll', dx, dy + ds / 2 + 20, 13, '#ffe8b0', 'center', 850); }
-    else if (!G.over && G.turn !== 0) PP.text(`${PNAME[G.turn]}'s turn`, dx, dy + ds / 2 + 20, 12, 'rgba(255,240,210,.7)', 'center', 750);
-    if (G.msgT > 0) { ctx.globalAlpha = clamp(G.msgT * 2, 0, 1); A.panel(ctx, bx + S / 2 - 140, by + S / 2 - 24, 280, 48, 12, '#241a10', { depth: 3 }); PP.text(G.msg, bx + S / 2, by + S / 2, 17, G.msgCol, 'center', 900); ctx.globalAlpha = 1; }
-    PP.drawFx();
+    ctx.strokeStyle = 'rgba(90,60,30,.3)'; ctx.lineWidth = Math.max(1, u * 0.02);
+    ctx.strokeRect(X(0), Y(0), u * 10, u * 10);
+    // star on 100
+    var st = cellXY(100);
+    ctx.fillStyle = '#f2b632'; ctx.beginPath();
+    for (k = 0; k < 10; k++) {
+      var a = k * Math.PI / 5 - Math.PI / 2, rr = (k % 2 ? 0.13 : 0.3) * u;
+      var px = X(st.x) + Math.cos(a) * rr, py = Y(st.y) + Math.sin(a) * rr;
+      if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+    // ladders
+    Object.keys(LADDERS).forEach(function (aKey) {
+      var p = cellXY(+aKey), q = cellXY(LADDERS[aKey]);
+      var dx = q.x - p.x, dy = q.y - p.y, L = Math.hypot(dx, dy);
+      var nx = -dy / L * 0.19, ny = dx / L * 0.19;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.22)'; ctx.lineWidth = u * 0.1;
+      [-1, 1].forEach(function (s) {
+        ctx.beginPath();
+        ctx.moveTo(X(p.x + nx * s) + u * 0.03, Y(p.y + ny * s) + u * 0.04);
+        ctx.lineTo(X(q.x + nx * s) + u * 0.03, Y(q.y + ny * s) + u * 0.04);
+        ctx.stroke();
+      });
+      var steps = Math.max(2, Math.floor(L / 0.34));
+      ctx.strokeStyle = '#9a6a34'; ctx.lineWidth = u * 0.06;
+      for (var i = 1; i < steps; i++) {
+        var t = i / steps, x = p.x + dx * t, y = p.y + dy * t;
+        ctx.beginPath();
+        ctx.moveTo(X(x - nx), Y(y - ny)); ctx.lineTo(X(x + nx), Y(y + ny));
+        ctx.stroke();
+      }
+      [-1, 1].forEach(function (s) {
+        ctx.strokeStyle = '#a8733c'; ctx.lineWidth = u * 0.085;
+        ctx.beginPath();
+        ctx.moveTo(X(p.x + nx * s), Y(p.y + ny * s));
+        ctx.lineTo(X(q.x + nx * s), Y(q.y + ny * s));
+        ctx.stroke();
+      });
+    });
+    // snakes
+    Object.keys(SNAKES).forEach(function (aKey, idx) {
+      var s = snakeCurve(+aKey, SNAKES[aKey], idx);
+      var pair = SNAKE_COL[idx % SNAKE_COL.length];
+      var N = 48, pts = [], i;
+      for (i = 0; i <= N; i++) pts.push(bez(s, i / N));
+      function rad(t) { return u * 0.19 * (0.3 + 0.7 * Math.sin(Math.min(1, (1 - t) * 1.15 + 0.12) * Math.PI / 2)); }
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.2)';
+      for (i = 0; i < N; i++) {
+        ctx.lineWidth = rad(i / N) * 2;
+        ctx.beginPath();
+        ctx.moveTo(X(pts[i].x) + u * 0.03, Y(pts[i].y) + u * 0.04);
+        ctx.lineTo(X(pts[i + 1].x) + u * 0.03, Y(pts[i + 1].y) + u * 0.04);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = pair[0];
+      for (i = 0; i < N; i++) {
+        ctx.lineWidth = rad(i / N) * 2;
+        ctx.beginPath();
+        ctx.moveTo(X(pts[i].x), Y(pts[i].y));
+        ctx.lineTo(X(pts[i + 1].x), Y(pts[i + 1].y));
+        ctx.stroke();
+      }
+      ctx.fillStyle = pair[1];
+      for (i = 4; i < N - 2; i += 5) {
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(X(pts[i].x), Y(pts[i].y), rad(i / N) * 0.5, 0, 7);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      var h = pts[0], h2 = pts[3];
+      var ang = Math.atan2(h.y - h2.y, h.x - h2.x), hr = u * 0.24;
+      ctx.save();
+      ctx.translate(X(h.x), Y(h.y)); ctx.rotate(ang);
+      ctx.fillStyle = shade(pair[0], -0.05);
+      ctx.beginPath(); ctx.ellipse(hr * 0.2, 0, hr * 1.1, hr * 0.85, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#d83030'; ctx.lineWidth = Math.max(1.2, hr * 0.1);
+      ctx.beginPath();
+      ctx.moveTo(hr * 1.2, 0); ctx.lineTo(hr * 1.7, 0); ctx.lineTo(hr * 1.95, -hr * 0.2);
+      ctx.moveTo(hr * 1.7, 0); ctx.lineTo(hr * 1.95, hr * 0.2);
+      ctx.stroke();
+      [-1, 1].forEach(function (sy) {
+        ctx.fillStyle = '#fffbe8';
+        ctx.beginPath(); ctx.arc(hr * 0.45, sy * hr * 0.42, hr * 0.26, 0, 7); ctx.fill();
+        ctx.fillStyle = '#1a1a1a';
+        ctx.beginPath(); ctx.arc(hr * 0.52, sy * hr * 0.42, hr * 0.13, 0, 7); ctx.fill();
+      });
+      ctx.restore();
+    });
+    // start label
+    ctx.fillStyle = 'rgba(90,60,30,.75)';
+    ctx.font = '800 ' + Math.round(u * 0.26) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText('START', X(9.95), Y(10.42));
+    // pawns
+    if (v && visual.length === v.n) {
+      var order = visual.map(function (_, i) { return i; })
+        .sort(function (a, b) { return visual[a].y - visual[b].y; });
+      order.forEach(function (i) {
+        var p = visual[i], s = u * 0.52;
+        var x = X(p.x), y = Y(p.y) - Math.sin(p.hop * Math.PI) * s * 0.55;
+        ctx.fillStyle = 'rgba(0,0,0,.3)';
+        ctx.beginPath();
+        ctx.ellipse(x, Y(p.y) + s * 0.42, s * 0.4, s * 0.14, 0, 0, 7);
+        ctx.fill();
+        var g = ctx.createLinearGradient(x - s * 0.4, 0, x + s * 0.4, 0);
+        g.addColorStop(0, shade(PCOL[i], -0.3));
+        g.addColorStop(0.4, shade(PCOL[i], 0.25));
+        g.addColorStop(1, shade(PCOL[i], -0.4));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(x - s * 0.42, y + s * 0.5);
+        ctx.quadraticCurveTo(x - s * 0.4, y + s * 0.2, x - s * 0.16, y + s * 0.05);
+        ctx.lineTo(x - s * 0.12, y - s * 0.2);
+        ctx.lineTo(x + s * 0.12, y - s * 0.2);
+        ctx.lineTo(x + s * 0.16, y + s * 0.05);
+        ctx.quadraticCurveTo(x + s * 0.4, y + s * 0.2, x + s * 0.42, y + s * 0.5);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = Math.max(1, u * 0.025);
+        ctx.stroke();
+        var hg = ctx.createRadialGradient(x - s * 0.1, y - s * 0.48, s * 0.04, x, y - s * 0.38, s * 0.3);
+        hg.addColorStop(0, shade(PCOL[i], 0.45));
+        hg.addColorStop(1, shade(PCOL[i], -0.15));
+        ctx.fillStyle = hg;
+        ctx.beginPath(); ctx.arc(x, y - s * 0.38, s * 0.26, 0, 7); ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.font = '900 ' + Math.round(s * 0.34) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(PMARK[i], x, y + s * 0.22);
+      });
+    }
   }
 
-  function pointerDown(p) {
-    if (!G || frozen) return;
-    if (G.phase === 'roll' && G.turn === 0) roll();
+  /* ---------- rendering (DOM) ---------- */
+  var PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  (function buildDie() {
+    for (var i = 0; i < 9; i++) {
+      var s = document.createElement('span');
+      s.className = 'pip';
+      dieEl.appendChild(s);
+    }
+  })();
+  function renderDie() {
+    var on = PIPS[dieFace] || [];
+    Array.prototype.forEach.call(dieEl.children, function (el, i) {
+      el.classList.toggle('on', on.indexOf(i) >= 0);
+    });
+    dieEl.setAttribute('aria-label', 'Die showing ' + dieFace + '. Tap to roll on your turn.');
   }
-  function keyDown(code) { if ((code === 'Space' || code === 'Enter') && G && G.phase === 'roll' && G.turn === 0) roll(); }
+  function render() {
+    var v = view();
+    if (!v) return;
+    if (visual.length !== v.n) resetVisual(v);
+    playersEl.innerHTML = '';
+    for (var i = 0; i < v.n; i++) {
+      var chip = document.createElement('span');
+      chip.className = 'pchip' + (!v.over && v.turn === i ? ' on' : '');
+      chip.innerHTML = '<span class="dot" style="background:' + PCOL[i] + '"></span>' +
+        PMARK[i] + ' ' + nameFor(i) + ' <span class="sq">' +
+        (v.pos[i] ? v.pos[i] : 'start') + '</span>';
+      playersEl.appendChild(chip);
+    }
+    hudTurn.textContent = v.over
+      ? PMARK[v.winner] + ' ' + nameFor(v.winner) + ' wins'
+      : mode === 'duo'
+        ? PMARK[v.turn] + ' ' + nameFor(v.turn) + ' to roll'
+        : isHumanTurn()
+          ? 'Your turn · ' + colorName(v.turn) + ' ' + PMARK[v.turn]
+          : mode === 'cpu'
+            ? nameFor(v.turn) + ' ' + PMARK[v.turn] + ' is rolling'
+            : 'Rival · ' + colorName(v.turn) + ' ' + PMARK[v.turn];
+    hudMode.textContent = (mode === 'cpu' ? 'vs Computer' : mode === 'duo' ? '2 players' : 'Online') +
+      (v.exact ? ' · exact roll' : '');
+    var canRoll = playing && !v.over && isHumanTurn() && !busy && !localLock;
+    rollBtn.disabled = !canRoll;
+    rollBtn.textContent = mode === 'duo' ? 'Roll · ' + nameFor(v.turn) : 'Roll';
+    dieEl.classList.toggle('ready', canRoll);
+    renderDie();
+    drawBoard();
+  }
+  function eventText(ev) {
+    var who = nameFor(ev.player);
+    var text = who + (who === 'You' ? ' rolled ' : ' rolled ') + ev.die + '.';
+    if (ev.slide && ev.slide.kind === 'ladder') {
+      text += ' Up the ladder ' + ev.slide.from + ' → ' + ev.slide.to + '!';
+    } else if (ev.slide && ev.slide.kind === 'snake') {
+      text += ' Snake! Down ' + ev.slide.from + ' → ' + ev.slide.to + '.';
+    } else if (ev.kind === 'win') {
+      text += ' Square 100!';
+    } else if (ev.path.length && ev.landing < ev.path[ev.path.length - 2] && ev.from + ev.die > 100) {
+      text += ' Too high — bounce back to ' + ev.final + '.';
+    }
+    if (ev.extra && ev.kind !== 'win') text += ' Six — roll again!';
+    return text;
+  }
 
-  function demo(n) {
-    players = n === 2 ? 1 : 2; start(); frozen = true;
-    if (n === 1) { G.pos = [27, 45, 61, 12]; G.die = 4; G.turn = 0; }
-    else if (n === 2) { G.pos = [63, 58, 70]; G.slide = { from: 63, to: 81, t: 0.55, kind: 'ladder' }; G.turn = 0; G.phase = 'slide'; G.die = 3; G.msg = 'Up the ladder!'; G.msgT = 99; G.msgCol = '#c8f0a0'; }
-    else { G.pos = [94, 88, 77, 99]; G.turn = 1; G.slide = { from: 88, to: 67, t: 0.4, kind: 'snake' }; G.phase = 'slide'; G.die = 5; }
-    for (let i = 0; i < G.n; i++) { const p = G.slide && i === G.turn ? slidePos(G.slide) : cellXY(G.pos[i], i); G.anim[i].x = p.x; G.anim[i].y = p.y; }
+  /* ---------- animation of one roll event ---------- */
+  function playEvent(ev, done) {
+    busy = true;
+    lastAnimated = Math.max(lastAnimated, ev.id);
+    anim = { ev: ev, stage: 'die', t: 0, step: 0, done: done, faceT: 0 };
+    sDie();
+    render();
   }
-  function icon(c, S) {
-    const g2 = geo; geo = { bx: 0, by: 0, S, c: S / 4 };
-    c.fillStyle = '#f7e7c0'; c.fillRect(0, 0, S, S);
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2) { c.fillStyle = ['#a8d8a0', '#f2c98a', '#9cc8ec', '#f2a8a0'][(i + j * 2) % 4]; c.fillRect(i * S / 4, j * S / 4, S / 4, S / 4); }
-    // scala e serpente in miniatura
-    c.strokeStyle = '#9a6a34'; c.lineWidth = S * 0.035; c.lineCap = 'round';
-    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(S * 0.2 + s * S * 0.06, S * 0.9); c.lineTo(S * 0.45 + s * S * 0.06, S * 0.1); c.stroke(); }
-    for (let k = 1; k < 7; k++) { const t = k / 7; c.beginPath(); c.moveTo(S * (0.14 + 0.25 * t), S * (0.9 - 0.8 * t)); c.lineTo(S * (0.26 + 0.25 * t), S * (0.9 - 0.8 * t)); c.stroke(); }
-    geo = { bx: 0, by: 0, S, c: S / 10 * 2.2 };
-    const s = { p: { x: S * 0.78, y: S * 0.15 }, c1: { x: S * 1.0, y: S * 0.4 }, c2: { x: S * 0.5, y: S * 0.6 }, q: { x: S * 0.75, y: S * 0.92 } };
-    const N = 40; for (let i = N; i >= 0; i--) { const p = bez(s, i / N), r = S * 0.06 * (0.4 + 0.6 * (1 - i / N)); c.fillStyle = i % 6 === 2 ? '#f2d24a' : '#4a9a3a'; c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.fill(); }
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(S * 0.76, S * 0.13, S * 0.02, 0, 7); c.arc(S * 0.81, S * 0.14, S * 0.02, 0, 7); c.fill();
-    geo = g2;
+  function finishAnim() {
+    var v = view(), ev = anim.ev, done = anim.done;
+    anim = null; busy = false; localLock = false;
+    if (v) resetVisual(v);
+    dieFace = ev.die;
+    render();
+    resultEl.textContent = eventText(ev);
+    if (done) done();
+  }
+  function stepAnim(dt) {
+    if (!anim) return;
+    var ev = anim.ev, p = ev.player;
+    anim.t += dt;
+    if (anim.stage === 'die') {
+      anim.faceT += dt;
+      if (anim.faceT > 0.07) { anim.faceT = 0; dieFace = 1 + Math.floor(Math.random() * 6); renderDie(); }
+      if (anim.t >= (reduced ? 0.05 : 0.55)) {
+        dieFace = ev.die; renderDie();
+        tone(200, 0.06, 'square', 0.06);
+        resultEl.textContent = nameFor(p) + ' rolled ' + ev.die + '…';
+        anim.stage = 'steps'; anim.t = 0; anim.step = 0;
+        if (!ev.path.length) anim.stage = ev.slide ? 'slide' : 'end';
+      }
+      return;
+    }
+    if (anim.stage === 'steps') {
+      var stepDur = reduced ? 0.02 : 0.19;
+      while (anim.t >= stepDur && anim.step < ev.path.length) {
+        anim.t -= stepDur;
+        anim.step++;
+        sStep(ev.path[anim.step - 1]);
+      }
+      var idx = Math.min(anim.step, ev.path.length - 1);
+      var prevSq = anim.step === 0 ? ev.from : ev.path[anim.step - 1];
+      var nextSq = ev.path[idx];
+      var f = ev.path.length ? clamp(anim.t / stepDur, 0, 1) : 1;
+      var a = cellXY(prevSq, p), b = cellXY(nextSq, p);
+      visual[p].x = a.x + (b.x - a.x) * f;
+      visual[p].y = a.y + (b.y - a.y) * f;
+      visual[p].hop = reduced ? 0 : Math.sin(f * Math.PI);
+      if (anim.step >= ev.path.length && anim.t >= stepDur * 0.4) {
+        visual[p].hop = 0;
+        if (ev.slide) {
+          anim.stage = 'slide'; anim.t = 0;
+          if (ev.slide.kind === 'ladder') sLadder(); else sSnake();
+          resultEl.textContent = eventText(ev);
+        } else {
+          finishAnim();
+        }
+      }
+      drawBoard();
+      return;
+    }
+    if (anim.stage === 'slide') {
+      var dur = reduced ? 0.05 : (ev.slide.kind === 'snake' ? 1.05 : 0.8);
+      var t = clamp(anim.t / dur, 0, 1);
+      var e = t * t * (3 - 2 * t);
+      var pos;
+      if (ev.slide.kind === 'ladder') {
+        var la = cellXY(ev.slide.from, p), lb = cellXY(ev.slide.to, p);
+        pos = { x: la.x + (lb.x - la.x) * e, y: la.y + (lb.y - la.y) * e };
+      } else {
+        var k = Object.keys(SNAKES).indexOf(String(ev.slide.from));
+        pos = bez(snakeCurve(ev.slide.from, ev.slide.to, k), e);
+      }
+      visual[p].x = pos.x; visual[p].y = pos.y; visual[p].hop = 0;
+      drawBoard();
+      if (t >= 1) finishAnim();
+      return;
+    }
+    finishAnim();
   }
 
-  PP.run({
-    id: GAME_ID,
-    title: 'Snakes and Ladders',
-    intro: 'Roll the wooden die and race your pawn to square 100.\nLadders lift you up, snakes slide you down, and a six lets you roll again.',
-    stats: () => [{ label: 'Wins', value: store.get('wins', 0), hi: true }, { label: 'Games', value: store.get('played', 0) }],
-    choices: () => [
-      { label: 'Players', style: 'cards', value: players, onChange: i => { players = i; PP.showMain(); }, options: [{ label: '2 players', desc: 'You against Ruby' }, { label: '3 players', desc: 'Add Sky to the race' }, { label: '4 players', desc: 'A full board with Leaf too' }] },
-      { label: 'Finish', options: ['Any roll', 'Exact roll'], value: exact, onChange: i => { exact = i; PP.showMain(); }, descs: ['Reaching or passing 100 wins', 'Too high and you bounce back'] },
-    ],
-    playLabel: 'Start the race',
-    pauseText: () => `You are on square ${G.pos[0] || 'start'}`,
-    init() { players = store.get('players', 1); exact = store.get('exact', 0); },
-    start() { frozen = false; store.set('players', players); store.set('exact', exact); start(); },
-    update, draw, pointerDown, keyDown, demo, icon,
+  /* ---------- core actions (authoritative side) ---------- */
+  function doRoll() {
+    if (!S || S.over || busy) return null;
+    var ev = applyRoll(S, 1 + Math.floor(Math.random() * 6));
+    if (mode === 'online') broadcast();
+    playEvent(ev, afterEvent);
+    return ev;
+  }
+  function afterEvent() {
+    var v = view();
+    if (!v) return;
+    saveContinue();
+    render();
+    if (v.over) {
+      countResult();
+      if (mode === 'cpu') { if (v.winner === 0) sWin(); else sLose(); }
+      else if (mode === 'online') { if (v.winner === myPawn()) sWin(); else sLose(); }
+      else sWin();
+      after(reduced ? 0.3 : 0.9, gameOverPanel);
+      return;
+    }
+    if (isCpuTurn()) {
+      after(reduced ? 0.25 : 0.75, function () {
+        if (isCpuTurn() && !paused && !panelOpen) doRoll();
+      });
+    }
+  }
+  function countResult() {
+    if (counted || mode !== 'cpu' || !S || !S.over) return;
+    counted = true;
+    if (S.winner === 0) store('wins', (store('wins') || 0) + 1);
+  }
+  function humanRoll() {
+    if (!playing || paused || panelOpen) return;
+    var v = view();
+    if (!v || v.over) return;
+    if (busy || localLock) {
+      resultEl.textContent = 'Wait for the pawn to finish moving.';
+      sBad(); return;
+    }
+    if (!isHumanTurn()) {
+      resultEl.textContent = mode === 'cpu'
+        ? nameFor(v.turn) + ' is rolling — wait for your turn.'
+        : 'It is your rival\'s turn — wait for the die.';
+      sBad(); return;
+    }
+    if (mode === 'online' && room && !room.isHost) { sendIntent({ k: 'roll' }); return; }
+    doRoll();
+  }
+  rollBtn.addEventListener('click', function (e) { e.currentTarget.blur(); humanRoll(); });
+  dieEl.addEventListener('click', function (e) { e.currentTarget.blur(); humanRoll(); });
+  canvas.addEventListener('pointerdown', function () { humanRoll(); });
+
+  document.addEventListener('keydown', function (e) {
+    if (!playing) return;
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (panelOpen) { if (mode !== 'online') hidePanel(); }
+      else pauseGame();
+      return;
+    }
+    if (panelOpen || paused) return;
+    if (e.code === 'KeyM') { toggleSound(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') &&
+        !(document.activeElement && document.activeElement.tagName === 'BUTTON')) {
+      e.preventDefault();
+      humanRoll();
+    }
   });
+
+  /* ---------- continue save (local modes only) ---------- */
+  function saveContinue() {
+    if (mode === 'online' || !S) return;
+    if (S.over) { store('save', null); updateContinue(); return; }
+    store('save', { mode: mode, rivals: rivals, S: S });
+  }
+  function updateContinue() {
+    var sv = store('save');
+    var ok = sv && sv.S && !sv.S.over && (sv.mode === 'cpu' || sv.mode === 'duo');
+    continueBtn.classList.toggle('hidden', !ok);
+    if (ok) {
+      continueBtn.textContent = 'Continue game · ' +
+        sv.S.pos.map(function (p, i) { return PMARK[i] + ' ' + (p || 'start'); }).join('  ');
+    }
+  }
+
+  /* ---------- panels / screens ---------- */
+  function showPanel(eyebrow, title, text, primary, pf, secondary, sf) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    var p = $('ov-primary'), s = $('ov-secondary');
+    p.textContent = primary; s.textContent = secondary;
+    primaryFn = pf; secondaryFn = sf;
+    overlayEl.classList.remove('hidden');
+    panelOpen = true;
+    p.focus({ preventScroll: true });
+  }
+  function hidePanel() { overlayEl.classList.add('hidden'); panelOpen = false; paused = false; }
+  $('ov-primary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (primaryFn) primaryFn(); });
+  $('ov-secondary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (secondaryFn) secondaryFn(); });
+
+  function gameOverPanel() {
+    var v = view();
+    if (!v || !v.over) return;
+    var w = v.winner;
+    var title = mode === 'duo' ? nameFor(w) + ' wins'
+      : w === myPawn() ? 'You reached 100!'
+      : mode === 'cpu' ? nameFor(w) + ' wins the race'
+      : 'Rival wins the race';
+    var text = 'Final squares: ' + v.pos.map(function (p, i) {
+      return PMARK[i] + ' ' + nameFor(i) + ' ' + p;
+    }).join(' · ') + '.\n' + nameFor(w) + ' rolled ' + v.rolls[w] + ' times, climbed ' +
+      v.ladders[w] + ' ladders and met ' + v.snakes[w] + ' snakes.';
+    if (mode === 'cpu') {
+      text += '\nWins ' + (store('wins') || 0) + ' · Games ' + (store('played') || 0);
+    }
+    showPanel('Game over', title, text,
+      mode === 'online' ? 'Rematch' : 'Play again',
+      mode === 'online' ? requestRematch : function () { startLocal(mode); },
+      'Main menu', openMenu);
+  }
+  function pauseGame() {
+    if (!playing || panelOpen) return;
+    var v = view();
+    if (!v || v.over) return;
+    var squares = v.pos.map(function (p, i) {
+      return PMARK[i] + ' ' + nameFor(i) + ' ' + (p || 'start');
+    }).join(' · ');
+    if (mode === 'online') {
+      showPanel('Paused', 'Snakes and Ladders',
+        'Online games keep going — your rival can still roll.\n' + squares,
+        'Resume', hidePanel, 'Leave game', openMenu);
+    } else {
+      paused = true;
+      showPanel('Paused', 'Snakes and Ladders', squares + '\n' + nameFor(v.turn) + ' to roll.',
+        'Resume', hidePanel, 'Main menu', openMenu);
+    }
+  }
+  function showStage() {
+    startEl.classList.add('hidden');
+    stageEl.classList.remove('hidden');
+    hudEl.classList.remove('hidden');
+    hidePanel();
+  }
+  function startLocal(m) {
+    leaveOnline();
+    mode = m; playing = true; paused = false; counted = false; timers = [];
+    busy = false; anim = null; localLock = false;
+    store('players', rivals); store('exact', exactChoice);
+    S = newState(m === 'duo' ? 2 : rivals + 2, exactChoice);
+    if (m === 'cpu') store('played', (store('played') || 0) + 1);
+    dieFace = 6;
+    showStage();
+    resetVisual(S);
+    saveContinue(); render();
+    resultEl.textContent = m === 'duo'
+      ? 'Player 1 ● rolls first. First to square 100 wins.'
+      : 'You roll first. Ladders up, snakes down — good luck!';
+  }
+  function continueGame() {
+    var sv = store('save');
+    if (!sv || !sv.S) return;
+    leaveOnline();
+    mode = sv.mode; rivals = sv.rivals || 0;
+    S = sv.S;
+    playing = true; paused = false; counted = false; timers = [];
+    busy = false; anim = null; localLock = false;
+    dieFace = S.die || 6;
+    syncSegs();
+    showStage();
+    resetVisual(S);
+    render();
+    resultEl.textContent = nameFor(S.turn) + ' to roll — first to square 100 wins.';
+    if (isCpuTurn()) after(0.7, function () { if (isCpuTurn() && !paused) doRoll(); });
+  }
+  function openMenu() {
+    leaveOnline();
+    playing = false; paused = false; timers = []; busy = false; anim = null;
+    hidePanel();
+    stageEl.classList.add('hidden'); hudEl.classList.add('hidden');
+    startEl.classList.remove('hidden');
+    updateRecord(); updateContinue();
+  }
+  function updateRecord() {
+    var wins = store('wins') || 0, played = store('played') || 0;
+    recordEl.textContent = played ? 'Vs Computer — Wins ' + wins + ' · Games ' + played : '';
+  }
+
+  /* ---------- online: host arbitrates the die (turn-based) ---------- */
+  function snapshot() {
+    return {
+      seq: ++stateSeq, n: S.n, pos: S.pos, turn: S.turn, die: S.die,
+      sixes: S.sixes, exact: S.exact, over: S.over, winner: S.winner,
+      rolls: S.rolls, ladders: S.ladders, snakes: S.snakes,
+      eventId: S.eventId, lastEvent: S.lastEvent, redSlot: redSlot
+    };
+  }
+  function broadcast() { if (room) room.replaceState(snapshot()); }
+  function sendIntent(m) {
+    if (!room) return;
+    localLock = true; render();
+    if (!room.sendDirect(m, { reliable: true })) room.send(m.k, m);
+  }
+  function hostReceive(m) {
+    if (!room || !room.isHost || !S) return;
+    if (m.k === 'again') { againPeer = true; checkRematch(); return; }
+    if (S.over || busy) return;
+    var guestPawn = redSlot === 1 ? 0 : 1; // guest slot is 1
+    if (S.turn !== guestPawn) return; // out of turn
+    if (m.k === 'roll') doRoll();
+  }
+  function applySnapshot(snap) {
+    if (!snap || snap.seq <= appliedSeq) return;
+    if (room && room.isHost) { appliedSeq = snap.seq; return; }
+    appliedSeq = snap.seq; G = snap; redSlot = snap.redSlot;
+    if (snap.eventId < lastAnimated) lastAnimated = 0; // rematch: event ids restart
+    if (!snap.over) { againMe = false; againPeer = false; if (panelOpen && !waitingShown) hidePanel(); }
+    var ev = snap.lastEvent;
+    if (ev && ev.id > lastAnimated) {
+      // visual pawns still sit at the pre-roll squares; animate the event
+      playEvent(ev, afterEvent);
+    } else {
+      localLock = false;
+      resetVisual(snap);
+      dieFace = snap.die || 6;
+      render();
+      if (!snap.over && snap.eventId === 0) {
+        resultEl.textContent = myPawn() === 0
+          ? 'New game — you are Red ● and roll first.'
+          : 'New game — you are Blue ■, your rival rolls first.';
+      }
+      if (snap.over) after(reduced ? 0.3 : 0.9, gameOverPanel);
+    }
+  }
+  function requestRematch() {
+    againMe = true;
+    if (room) {
+      if (!room.sendDirect({ k: 'again' }, { reliable: true })) room.send('again', { k: 'again' });
+    }
+    showPanel('Game over', 'Rematch?', 'Waiting for your rival to accept the rematch… Colours swap.',
+      'Waiting…', function () {}, 'Leave game', openMenu);
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!room || !room.isHost || !againMe || !againPeer) return;
+    againMe = false; againPeer = false;
+    hidePanel(); counted = false; timers = []; busy = false; anim = null;
+    redSlot = 1 - redSlot; lastAnimated = 0;
+    S = newState(2, exactChoice);
+    dieFace = 6;
+    broadcast();
+    resetVisual(S); render();
+    resultEl.textContent = redSlot === 0
+      ? 'New game — you are Red ● and roll first.'
+      : 'New game — you are Blue ■, your rival rolls first.';
+  }
+  function startOnline(r) {
+    room = r; mode = 'online'; mySlot = r.isHost ? 0 : 1;
+    playing = true; paused = false; counted = false; timers = [];
+    busy = false; anim = null; localLock = false; lastAnimated = 0;
+    againMe = false; againPeer = false;
+    stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
+    redSlot = 0; // host is Red in game one
+    lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
+    store('exact', exactChoice);
+    showStage();
+    if (r.isHost) {
+      S = newState(2, exactChoice);
+      dieFace = 6;
+      broadcast();
+      resetVisual(S); render();
+      resultEl.textContent = 'You are Red ● and roll first. First to square 100 wins.';
+    } else {
+      S = null;
+      resultEl.textContent = 'You are Blue ■. Waiting for the board…';
+    }
+    r.on('state', function (s) { lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
+    function onMsg(m) {
+      if (!m || m.mine) return;
+      lastPeerSeen = performance.now();
+      var d = m.d || m;
+      if (!d.k && m.type) d = { k: m.type };
+      hostReceive(d);
+    }
+    r.on('event', onMsg);
+    r.on('direct-message', onMsg);
+    r.on('players-data', function (all) {
+      Object.keys(all || {}).forEach(function (uid) {
+        if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== lastPeerBeat) {
+          lastPeerBeat = all[uid].t; lastPeerSeen = performance.now();
+        }
+      });
+    });
+    r.on('player-left', function () { leftAlone('Your rival left the game.'); });
+    r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
+  }
+  function leftAlone(text) {
+    if (!playing || mode !== 'online') return;
+    showPanel('Online', 'Game over', text, 'Main menu', openMenu, 'Main menu', openMenu);
+  }
+  function leaveOnline() {
+    if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
+  }
+
+  /* ---------- start screen wiring ---------- */
+  function segGroup(selector, attr, apply) {
+    document.querySelectorAll(selector).forEach(function (b) {
+      b.addEventListener('click', function () {
+        apply(+b.dataset[attr]); sClick(); syncSegs(); b.blur();
+      });
+    });
+  }
+  function syncSegs() {
+    document.querySelectorAll('.seg-btn.riv').forEach(function (b) {
+      var on = +b.dataset.rivals === rivals;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    });
+    document.querySelectorAll('.seg-btn.fin').forEach(function (b) {
+      var on = +b.dataset.exact === exactChoice;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  segGroup('.seg-btn.riv', 'rivals', function (v) { rivals = v; store('players', v); });
+  segGroup('.seg-btn.fin', 'exact', function (v) { exactChoice = v; store('exact', v); });
+  $('btn-cpu').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('cpu'); });
+  $('btn-duo').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('duo'); });
+  continueBtn.addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); continueGame(); });
+  $('btn-online').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({ game: GAME_ID, max: 2, title: 'Play online', gameTitle: 'Snakes and Ladders', onReady: startOnline, onCancel: openMenu });
+  });
+  $('btn-pause').addEventListener('click', function (e) { e.currentTarget.blur(); pauseGame(); });
+  var soundBtn = $('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!muted));
+    soundBtn.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  function toggleSound() {
+    muted = !muted; store('muted', muted); syncSound();
+    if (!muted) sClick();
+  }
+  soundBtn.addEventListener('click', function (e) { e.currentTarget.blur(); toggleSound(); });
+  syncSegs(); syncSound(); updateRecord(); updateContinue(); renderDie();
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      hiddenSince = performance.now();
+      if (playing && mode !== 'online' && !panelOpen) pauseGame();
+    } else hiddenSince = 0;
+  });
+  window.addEventListener('pagehide', leaveOnline);
+  window.addEventListener('resize', function () { if (playing) drawBoard(); });
+
+  /* ---------- main loop: timers, animation, online heartbeat ---------- */
+  var last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (playing && (!paused || mode === 'online')) {
+      for (var i = timers.length - 1; i >= 0; i--) {
+        timers[i].t -= dt;
+        if (timers[i].t <= 0) { var fn = timers[i].fn; timers.splice(i, 1); fn(); }
+      }
+      stepAnim(dt);
+    }
+    if (mode === 'online' && room && playing) {
+      beatTimer -= dt;
+      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      var v = view();
+      var silent = (now - lastPeerSeen) / 1000;
+      if (silent > 30 && v && !v.over) { leftAlone('Your rival lost the connection or closed the game.'); lastPeerSeen = now; }
+      else if (silent > 9 && !panelOpen && v && !v.over && !waitingShown) {
+        waitingShown = true;
+        showPanel('Online', 'Waiting…', 'Waiting for your rival…', 'Keep waiting', hidePanel, 'Leave game', openMenu);
+      }
+      if (silent <= 9) waitingShown = false;
+      if (hiddenSince && now - hiddenSince > 15000) openMenu();
+    }
+  }
+  requestAnimationFrame(frame);
 })();
