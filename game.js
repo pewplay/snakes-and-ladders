@@ -19,7 +19,7 @@
   var PCOL = ['#e84a3a', '#2f7de1', '#e8a812', '#3aa860'];
   var PMARK = ['●', '■', '▲', '◆'];
   var CPU_NAMES = ['You', 'Ruby', 'Sky', 'Leaf'];
-  var SNAKE_COL = [['#4a9a3a', '#f2d24a'], ['#c84a2a', '#3a2a1a'], ['#3a6ac8', '#f2f2e8'], ['#8a4ac8', '#f2b632'], ['#2a8a7a', '#e8e0c0']];
+  var SNAKE_COL = [['#4a9a3a', '#f2d24a'], ['#c84a2a', '#3a2a1a'], ['#3a6ac8', '#f2f2e8'], ['#d97c1e', '#fff0c8'], ['#2a8a7a', '#e8e0c0']];
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function store(k, v) {
     try {
@@ -120,6 +120,7 @@
   var hudTurn = $('hud-turn'), hudMode = $('hud-mode');
   var playersEl = $('players'), dieEl = $('die'), rollBtn = $('btn-roll');
   var continueBtn = $('btn-continue');
+  var pingEl = $('ping'), pingMs = $('ping-ms'), btnFs = $('btn-fullscreen'), pauseBtn = $('btn-pause');
   var canvas = $('board'), ctx = canvas.getContext('2d');
 
   var rivals = clamp(store('players') === null ? 1 : store('players'), 0, 2);
@@ -135,6 +136,7 @@
   var againMe = false, againPeer = false;
   var timers = [], counted = false;
   var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+  var pingRtt = null, pingTimer = 0;
   var primaryFn = null, secondaryFn = null;
 
   function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
@@ -156,7 +158,7 @@
 
   /* ---------- geometry (board units 0..10, plus start row) ---------- */
   function cellXY(n, i, allPos) {
-    if (n === 0) return { x: 0.45 + i * 0.62, y: 10.42 };
+    if (n === 0) return { x: 0.45 + i * 0.62, y: 10.6 };
     var k = n - 1, row = Math.floor(k / 10), col = row % 2 ? 9 - (k % 10) : k % 10;
     var cx = col + 0.5, cy = 9 - row + 0.5;
     if (allPos) {
@@ -221,13 +223,25 @@
     ctx.clearRect(0, 0, W, W);
     ctx.fillStyle = '#f7e7c0';
     ctx.fillRect(0, 0, W, W);
+    // jungle leaves peeking round the cream board
+    ctx.fillStyle = 'rgba(63,122,42,.5)';
+    for (var lf = 0; lf < 26; lf++) {
+      var lx = ((lf * 37) % 100) / 100 * W, ly = lf % 2 ? W * 0.012 : W * 0.988;
+      ctx.save(); ctx.translate(lx, ly); ctx.rotate(lf * 1.7);
+      ctx.beginPath(); ctx.ellipse(0, 0, u * 0.16, u * 0.07, 0, 0, 7); ctx.fill(); ctx.restore();
+    }
     var cols = ['#f2c98a', '#a8d8a0', '#9cc8ec', '#f2a8a0'];
     var n, k, row, col;
     for (n = 1; n <= 100; n++) {
       k = n - 1; row = Math.floor(k / 10); col = row % 2 ? 9 - (k % 10) : k % 10;
-      if ((row + col) % 2) {
-        ctx.fillStyle = cols[(row * 3 + col) % 4];
-        ctx.fillRect(X(col), Y(9 - row), u, u);
+      ctx.fillStyle = (row + col) % 2 ? cols[(row * 3 + col) % 4] : '#fdf3d8';
+      ctx.fillRect(X(col), Y(9 - row), u, u);
+      if ((n * 7) % 11 === 0) { // a little leaf printed on some squares
+        ctx.fillStyle = 'rgba(63,122,42,.28)';
+        ctx.save();
+        ctx.translate(X(col) + u * 0.78, Y(9 - row) + u * 0.8); ctx.rotate(n);
+        ctx.beginPath(); ctx.ellipse(0, 0, u * 0.11, u * 0.05, 0, 0, 7); ctx.fill();
+        ctx.restore();
       }
       ctx.fillStyle = 'rgba(90,60,30,.6)';
       ctx.font = '800 ' + Math.round(u * 0.23) + 'px Georgia, serif';
@@ -329,7 +343,7 @@
     ctx.fillStyle = 'rgba(90,60,30,.75)';
     ctx.font = '800 ' + Math.round(u * 0.26) + 'px system-ui, sans-serif';
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    ctx.fillText('START', X(9.95), Y(10.42));
+    ctx.fillText('START', X(9.95), Y(10.62));
     // pawns
     if (v && visual.length === v.n) {
       var order = visual.map(function (_, i) { return i; })
@@ -392,11 +406,13 @@
     if (visual.length !== v.n) resetVisual(v);
     playersEl.innerHTML = '';
     for (var i = 0; i < v.n; i++) {
-      var chip = document.createElement('span');
+      var chip = document.createElement('div');
       chip.className = 'pchip' + (!v.over && v.turn === i ? ' on' : '');
-      chip.innerHTML = '<span class="dot" style="background:' + PCOL[i] + '"></span>' +
-        PMARK[i] + ' ' + nameFor(i) + ' <span class="sq">' +
-        (v.pos[i] ? v.pos[i] : 'start') + '</span>';
+      chip.style.setProperty('--pc', PCOL[i]);
+      chip.innerHTML = '<span class="sb-name">' + PMARK[i] + ' ' + nameFor(i) + '</span>' +
+        '<span class="sq' + (v.pos[i] ? '' : ' start') + '">' +
+        (v.pos[i] ? v.pos[i] : 'start') + '</span>' +
+        '<span class="bar"><i style="width:' + v.pos[i] + '%"></i></span>';
       playersEl.appendChild(chip);
     }
     hudTurn.textContent = v.over
@@ -568,6 +584,7 @@
   canvas.addEventListener('pointerdown', function () { humanRoll(); });
 
   document.addEventListener('keydown', function (e) {
+    if (e.code === 'Escape' && fsElement()) return; // Esc esce dal fullscreen, niente pausa
     if (!playing) return;
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (panelOpen) { if (mode !== 'online') hidePanel(); }
@@ -656,6 +673,7 @@
     startEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
     hudEl.classList.remove('hidden');
+    pauseBtn.classList.remove('hidden');
     hidePanel();
   }
   function startLocal(m) {
@@ -694,12 +712,32 @@
     playing = false; paused = false; timers = []; busy = false; anim = null;
     hidePanel();
     stageEl.classList.add('hidden'); hudEl.classList.add('hidden');
+    pauseBtn.classList.add('hidden');
+    updatePing();
     startEl.classList.remove('hidden');
     updateRecord(); updateContinue();
   }
   function updateRecord() {
     var wins = store('wins') || 0, played = store('played') || 0;
     recordEl.textContent = played ? 'Vs Computer — Wins ' + wins + ' · Games ' + played : '';
+  }
+
+  /* ---------- mini ping, bottom-left, online only ---------- */
+  function updatePing() {
+    var show = playing && mode === 'online' && pingRtt != null;
+    pingEl.classList.toggle('hidden', !show);
+    if (show) {
+      var ms = Math.round(pingRtt);
+      pingMs.textContent = ms + ' ms';
+      pingEl.className = ms <= 150 ? '' : ms <= 400 ? 'warn' : 'bad';
+    }
+  }
+  function pingSend(m) { if (room && !room.sendDirect(m, { reliable: true })) room.send(m.k, m); }
+  function pingReceive(m) {
+    if (!m || (m.k !== 'ping' && m.k !== 'pong')) return false;
+    if (m.k === 'ping') { pingSend({ k: 'pong', t: m.t }); return true; }
+    if (m.t) { var r = performance.now() - m.t; pingRtt = pingRtt == null ? r : pingRtt + (r - pingRtt) * 0.4; updatePing(); }
+    return true;
   }
 
   /* ---------- online: host arbitrates the die (turn-based) ---------- */
@@ -777,6 +815,7 @@
     againMe = false; againPeer = false;
     stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
     redSlot = 0; // host is Red in game one
+    pingRtt = null; pingTimer = 0; updatePing();
     lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
     store('exact', exactChoice);
     showStage();
@@ -796,6 +835,7 @@
       lastPeerSeen = performance.now();
       var d = m.d || m;
       if (!d.k && m.type) d = { k: m.type };
+      if (pingReceive(d)) return;
       hostReceive(d);
     }
     r.on('event', onMsg);
@@ -815,8 +855,35 @@
     showPanel('Online', 'Game over', text, 'Main menu', openMenu, 'Main menu', openMenu);
   }
   function leaveOnline() {
+    pingRtt = null; updatePing();
     if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
   }
+
+  /* ---------- fullscreen: red button in the game, also in the menu ----------
+     Safari iPhone has no element fullscreen: button hidden. If the
+     request is refused (iframe without allowfullscreen) it hides. */
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  btnFs.addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
 
   /* ---------- start screen wiring ---------- */
   function segGroup(selector, attr, apply) {
@@ -881,6 +948,8 @@
       stepAnim(dt);
     }
     if (mode === 'online' && room && playing) {
+      pingTimer -= dt;
+      if (pingTimer <= 0) { pingTimer = 2; pingSend({ k: 'ping', t: performance.now() }); }
       beatTimer -= dt;
       if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
       var v = view();
