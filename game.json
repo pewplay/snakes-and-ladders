@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Snakes and Ladders",
-  "description": "Roll the die on a jungle board and race to square 100: climb the wooden ladders, dodge the coloured snakes. Vs the computer, a friend on one device, or online.",
-  "about": "Snakes and Ladders is the timeless race game on an illustrated jungle board: a hundred numbered cream squares in a wooden frame, wooden ladders and long, scaly snakes in green, red, blue, orange and teal. Tap the big die beside the board (or tap the board itself), watch your pawn hop square by square along the winding path, and follow the race on the big scoreboard at the top, where every pawn's square and progress bar are always in view.\n\nLand at the foot of a ladder and you climb straight up to the square at the top. Land on a snake's head and you slide all the way down to its tail. Rolling a six gives you another turn, so a lucky streak can carry you a long way — but three sixes in a row end the bonus. The first pawn to reach square 100 wins the race.\n\nPlay against one, two or three computer players, each with their own coloured pawn, race a friend on the same device, or play online with a code or a quick match — colours swap in a rematch and a small ping readout sits in the bottom-left corner. Choose whether any roll that reaches the end wins, or play the stricter rule where you need the exact number and bounce back if you roll too high. The red button at the top right switches fullscreen on and off. It is a perfect game for younger players and families.",
-  "howToPlay": "Tap the die, the Roll button or the board to roll, and your pawn moves forward that many squares. Ladders take you up, snakes bring you down, and a six gives you an extra roll. The scoreboard at the top shows every pawn's square. Be the first to reach square 100.",
+  "seoTitle": "Snakes and Ladders: Online Dice Game, 2 Player",
+  "description": "Snakes and Ladders, free online: roll the die, climb ladders and dodge snakes against the computer, a friend on one device or online.",
+  "about": "Snakes and Ladders is the timeless race game on an illustrated jungle board: a hundred numbered cream squares in a wooden frame, wooden ladders and long, scaly snakes in green, red, blue, orange and teal. Tap the big die beside the board (or tap the board itself), watch your pawn hop square by square along the winding path, and follow the race on the big scoreboard at the top, where every pawn's square and progress bar are always in view.\n\nLand at the foot of a ladder and you climb straight up to the square at the top. Land on a snake's head and you slide all the way down to its tail. Rolling a six gives you another turn, so a lucky streak can carry you a long way — but three sixes in a row end the bonus. The first pawn to reach square 100 wins the race.\n\nPlay against one, two or three computer players, each with their own coloured pawn, race a friend on the same device, or play online with a code or a quick match — colours swap in a rematch. Choose whether any roll that reaches the end wins, or play the stricter rule where you need the exact number and bounce back if you roll too high. It is a perfect game for younger players and families.",
+  "howToPlay": "The goal of Snakes and Ladders is to be the first to reach square 100. Tap the die, the Roll button or the board, or press Space, and your pawn moves that many squares. Landing at the foot of a ladder takes you up to its top. Landing on a snake's head sends you down to its tail. A six gives you another turn, but three sixes in a row end the bonus.\n\nThe first pawn to arrive wins. You can let any roll that reaches the end count, or require the exact number and bounce back when you roll too high. Race up to three computer pawns, a friend on the same device, or one rival online, where colours swap in a rematch.",
   "controls": [
     {
       "input": "Tap the die / Roll / board",
@@ -35,6 +36,10 @@
   ],
   "faq": [
     {
+      "question": "What are the rules of Snakes and Ladders?",
+      "answer": "Roll the die and move your pawn across 100 numbered squares. Ladders carry you up, snakes drag you down and a six earns an extra roll. The first player to square 100 wins."
+    },
+    {
       "question": "Is Snakes and Ladders free to play?",
       "answer": "Yes. Snakes and Ladders is free and runs in your browser, with no download or account."
     },
@@ -48,7 +53,7 @@
     },
     {
       "question": "Can I play Snakes and Ladders online with a friend?",
-      "answer": "Yes. Choose Online, share the code with a friend or use quick match. The host is Red in the first game, colours swap in a rematch, and a small ping readout sits in the bottom-left corner while you play."
+      "answer": "Yes. Choose Online, share the code with a friend or use quick match. The host is Red in the first game and colours swap in a rematch."
     },
     {
       "question": "Can two people play on the same device?",
